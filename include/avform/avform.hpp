@@ -15,6 +15,9 @@
 #include "wind.hpp"
 #include "atmosphere.hpp"
 #include "flight_dynamics.hpp"
+#include "sunrise_sunset.hpp"
+#include "ellipsoid.hpp"
+#include "compass.hpp"
 
 #endif // AVFORM_AVFORM_HPP
 

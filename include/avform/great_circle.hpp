@@ -494,6 +494,109 @@ points_at_distance_from_gc_nm(const LatLon<T>& pA, const LatLon<T>& pB, const La
     return points_at_distance_from_gc(pA, pB, pD, units::nm_to_rad(d_nm), eps);
 }
 
+// ============================================================================
+// Intersections of Two Great Circles (edwilliams.org/intersect.htm)
+// ============================================================================
+
+template <typename T = double>
+struct Vec3 {
+    static_assert(std::is_floating_point_v<T>, "avform::great_circle::Vec3 requires a floating-point type");
+    T x{};
+    T y{};
+    T z{};
+
+    [[nodiscard]] constexpr Vec3 operator-() const noexcept {
+        return Vec3{-x, -y, -z};
+    }
+
+    [[nodiscard]] constexpr T dot(const Vec3& o) const noexcept {
+        return x * o.x + y * o.y + z * o.z;
+    }
+
+    [[nodiscard]] constexpr Vec3 cross(const Vec3& o) const noexcept {
+        return Vec3{
+            y * o.z - z * o.y,
+            z * o.x - x * o.z,
+            x * o.y - y * o.x
+        };
+    }
+
+    [[nodiscard]] inline T norm() const noexcept {
+        return std::sqrt(x * x + y * y + z * z);
+    }
+};
+
+/**
+ * @brief Converts spherical LatLon (North +, West +) to a 3D unit vector on the unit sphere.
+ * Reference: edwilliams.org/intersect.htm:
+ *   e = {cos(lat)*cos(lon), -cos(lat)*sin(lon), sin(lat)}
+ */
+template <typename T = double>
+[[nodiscard]] inline Vec3<T> latlon_to_vec3(const LatLon<T>& p) noexcept {
+    const T cos_lat = std::cos(p.lat);
+    return Vec3<T>{
+        cos_lat * std::cos(p.lon),
+        -cos_lat * std::sin(p.lon),
+        std::sin(p.lat)
+    };
+}
+
+/**
+ * @brief Converts a 3D vector to spherical LatLon (North +, West +).
+ * Reference: edwilliams.org/intersect.htm:
+ *   lat = atan2(ez, sqrt(ex^2 + ey^2))
+ *   lon = atan2(-ey, ex)
+ */
+template <typename T = double>
+[[nodiscard]] inline LatLon<T> vec3_to_latlon(const Vec3<T>& v) noexcept {
+    return LatLon<T>{
+        std::atan2(v.z, std::hypot(v.x, v.y)),
+        std::atan2(-v.y, v.x)
+    };
+}
+
+/**
+ * @brief Computes the unit normal vector to the great circle plane passing through p1 and p2.
+ * Returns std::nullopt if p1 and p2 are identical or antipodal.
+ */
+template <typename T = double>
+[[nodiscard]] inline std::optional<Vec3<T>> great_circle_normal(const LatLon<T>& p1, const LatLon<T>& p2,
+                                                                T eps = constants::default_eps<T>) noexcept {
+    const Vec3<T> e1 = latlon_to_vec3(p1);
+    const Vec3<T> e2 = latlon_to_vec3(p2);
+    const Vec3<T> n = e1.cross(e2);
+    const T len = n.norm();
+    if (len < eps) {
+        return std::nullopt;
+    }
+    return Vec3<T>{n.x / len, n.y / len, n.z / len};
+}
+
+/**
+ * @brief Finds the pair of antipodal intersection points of two great circles:
+ * GC1 defined by (p1, p2) and GC2 defined by (p3, p4).
+ * Reference: edwilliams.org/intersect.htm.
+ * Returns std::nullopt if either great circle is degenerate or the two great circles coincide.
+ */
+template <typename T = double>
+[[nodiscard]] inline std::optional<std::pair<LatLon<T>, LatLon<T>>>
+intersect_great_circles(const LatLon<T>& p1, const LatLon<T>& p2,
+                        const LatLon<T>& p3, const LatLon<T>& p4,
+                        T eps = constants::default_eps<T>) noexcept {
+    const auto n12 = great_circle_normal(p1, p2, eps);
+    const auto n34 = great_circle_normal(p3, p4, eps);
+    if (!n12 || !n34) {
+        return std::nullopt;
+    }
+    const Vec3<T> inter = n12->cross(*n34);
+    const T len = inter.norm();
+    if (len < eps) {
+        return std::nullopt; // Coincident great circles
+    }
+    const Vec3<T> u{inter.x / len, inter.y / len, inter.z / len};
+    return std::make_pair(vec3_to_latlon(u), vec3_to_latlon(-u));
+}
+
 } // namespace avform::great_circle
 
 #endif // AVFORM_GREAT_CIRCLE_HPP

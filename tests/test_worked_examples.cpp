@@ -524,6 +524,95 @@ void test_float_and_long_double_instantiation() {
     CHECK_NEAR(static_cast<double>(rhumb_line::distance(lax_ld, jfk_ld)), 0.629650, 1e-5);
 }
 
+void test_companion_pages() {
+    using namespace avform;
+
+    // 1. Intersections of two great circles (edwilliams.org/intersect.htm)
+    const LatLon<double> reo = LatLon<double>::from_deg(42.600, 117.866);
+    const LatLon<double> bke = LatLon<double>::from_deg(44.840, 117.806);
+    const LatLon<double> boi = LatLon<double>::from_deg(43.572, 116.189);
+    const auto v_boi = great_circle::latlon_to_vec3(boi);
+    const auto boi_back = great_circle::vec3_to_latlon(v_boi);
+    CHECK_NEAR(boi_back.lat, boi.lat, 1e-12);
+    CHECK_NEAR(boi_back.lon, boi.lon, 1e-12);
+
+    const auto gc_inter = great_circle::intersect_great_circles(reo, boi, bke, boi);
+    CHECK_TRUE(gc_inter.has_value());
+    const double d_first = great_circle::distance(gc_inter->first, boi);
+    const double d_second = great_circle::distance(gc_inter->second, boi);
+    CHECK_TRUE(std::min(d_first, d_second) < 1e-9);
+    // The two intersections must be antipodal (distance == pi)
+    CHECK_NEAR(great_circle::distance(gc_inter->first, gc_inter->second), constants::pi<double>, 1e-9);
+    // Coincident great circles return nullopt
+    CHECK_TRUE(!great_circle::intersect_great_circles(reo, boi, boi, reo).has_value());
+
+    // 2. Sunrise/Sunset worked example (edwilliams.org/sunrise_sunset_example.htm)
+    // June 25, 1990, Wayne, NJ: 40.9N, 74.3W (-74.3E), official zenith 90 deg 50 min
+    const LatLon<double> wayne_nj = LatLon<double>::from_deg_east_positive(40.9, -74.3);
+    const auto sr = sunrise_sunset::sunrise(1990, 6, 25, wayne_nj,
+                                            sunrise_sunset::zenith_deg::official<double>, -4.0);
+    CHECK_TRUE(sr.status == sunrise_sunset::SolarEventStatus::Normal);
+    CHECK_TRUE(sr.utc_hours.has_value());
+    CHECK_TRUE(sr.day_of_year == 176);
+    CHECK_NEAR(sr.mean_anomaly_deg, 170.626, 0.01);
+    CHECK_NEAR(sr.true_longitude_deg, 93.566, 0.01);
+    CHECK_NEAR(sr.right_ascension_hours, 6.2590, 0.005); // 93.885 deg / 15
+    CHECK_NEAR(sr.cos_local_hour_angle, -0.39565, 0.001);
+    CHECK_NEAR(*sr.utc_hours, 9.4414, 0.01);   // 09:26 UTC
+    CHECK_NEAR(*sr.local_hours, 5.4414, 0.01); // 05:26 EDT (exact match to Ed Williams' example)
+
+    // Polar night & midnight sun checks (80 deg N)
+    const LatLon<double> arctic = LatLon<double>::from_deg(80.0, 0.0);
+    const auto winter_sr = sunrise_sunset::sunrise(2026, 12, 21, arctic);
+    const auto summer_sr = sunrise_sunset::sunrise(2026, 6, 21, arctic);
+    CHECK_TRUE(winter_sr.status == sunrise_sunset::SolarEventStatus::NeverRises);
+    CHECK_TRUE(summer_sr.status == sunrise_sunset::SolarEventStatus::NeverSets);
+
+    // 3. Ellipsoidal Navigation: Vincenty Direct/Inverse & Ellipsoidal Rhumb (edwilliams.org/ellipsoid/)
+    const LatLon<double> lax{units::dms_to_rad(33.0, 57.0), units::dms_to_rad(118.0, 24.0)};
+    const LatLon<double> jfk{units::dms_to_rad(40.0, 38.0), units::dms_to_rad(73.0, 47.0)};
+    const auto v_inv = ellipsoid::vincenty_inverse(lax, jfk);
+    CHECK_TRUE(v_inv.has_value());
+    CHECK_NEAR(v_inv->distance_nm(), 2149.89, 0.1);
+    CHECK_NEAR(v_inv->initial_bearing_deg(), 65.8, 0.2);
+
+    const auto v_dir = ellipsoid::vincenty_direct(lax, v_inv->initial_bearing, v_inv->distance_km);
+    CHECK_NEAR(v_dir.destination.lat, jfk.lat, 1e-9);
+    CHECK_NEAR(v_dir.destination.lon, jfk.lon, 1e-9);
+    CHECK_NEAR(v_dir.final_bearing, v_inv->final_bearing, 1e-9);
+
+    const auto e_rhumb = ellipsoid::rhumb_inverse(lax, jfk);
+    CHECK_NEAR(e_rhumb.distance_nm(), 2171.0, 2.0);
+    CHECK_NEAR(e_rhumb.course_deg(), 79.3, 0.2);
+
+    // 4. Compass Errors (edwilliams.org/compass/compass.html)
+    // Variation & deviation round-trip ("East is least, West is best")
+    CHECK_NEAR(compass::true_to_magnetic_deg(10.0, -15.0), 355.0, 1e-9);
+    CHECK_NEAR(compass::magnetic_to_true_deg(355.0, -15.0), 10.0, 1e-9);
+    CHECK_NEAR(compass::magnetic_to_compass_deg(358.0, 4.0), 2.0, 1e-9);
+    CHECK_NEAR(compass::compass_to_magnetic_deg(2.0, 4.0), 358.0, 1e-9);
+
+    // Northerly turning error (Northern Hemisphere dip = +60 deg, right bank = +20 deg)
+    const auto turn_n = compass::turning_error_deg(0.0, 20.0, 60.0);
+    CHECK_TRUE(turn_n.error_deg() < -15.0); // Lags (swings West/left) on North
+    const auto turn_s = compass::turning_error_deg(180.0, 20.0, 60.0);
+    CHECK_TRUE(turn_s.error_deg() > 15.0);  // Leads (swings West/right) on South
+    const auto turn_e = compass::turning_error_deg(90.0, 20.0, 60.0);
+    CHECK_NEAR(turn_e.error_deg(), 0.0, 1e-9); // Zero error on East below critical bank (30 deg)
+    const auto turn_e_crit = compass::turning_error_deg(90.0, 45.0, 60.0);
+    CHECK_NEAR(turn_e_crit.compass_heading_deg(), 270.0, 1e-6); // 180 deg flip past critical bank
+
+    // Acceleration error (ANDS: Accelerate North, Decelerate South on E/W)
+    const auto acc_e = compass::acceleration_error_deg(90.0, 0.2, 60.0);
+    CHECK_TRUE(acc_e.compass_heading_deg() < 90.0);  // Accelerating East -> turns toward North
+    const auto dec_e = compass::acceleration_error_deg(90.0, -0.2, 60.0);
+    CHECK_TRUE(dec_e.compass_heading_deg() > 90.0);  // Decelerating East -> turns toward South
+    const auto acc_w = compass::acceleration_error_deg(270.0, 0.2, 60.0);
+    CHECK_TRUE(acc_w.compass_heading_deg() > 270.0); // Accelerating West -> turns toward North
+    const auto acc_n = compass::acceleration_error_deg(0.0, 0.2, 60.0);
+    CHECK_NEAR(acc_n.error_deg(), 0.0, 1e-9);        // Zero acceleration error on North
+}
+
 } // namespace
 
 int main() {
@@ -536,6 +625,7 @@ int main() {
     test_atmosphere_worked_examples();
     test_flight_dynamics_worked_examples();
     test_float_and_long_double_instantiation();
+    test_companion_pages();
 
     if (g_failures == 0) {
         std::cout << "[PASS] All " << g_assertions
