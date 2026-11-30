@@ -141,7 +141,7 @@ template <typename T = double>
 template <typename T = double>
 [[nodiscard]] inline std::optional<LatLon<T>> point_from_course_distance(const LatLon<T>& p1, T tc, T d,
                                                                          T tol = constants::default_tol<T>) noexcept {
-    if (std::cos(p1.lat) < tol) {
+    if (std::abs(std::cos(p1.lat)) < tol) {
         return std::nullopt; // Initial point cannot be a pole
     }
     const T lat = p1.lat + d * std::cos(tc);

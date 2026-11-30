@@ -24,10 +24,10 @@ template <typename T = double>
 inline constexpr T quarter_pi = static_cast<T>(0.25L * 3.141592653589793238462643383279502884L);
 
 template <typename T = double>
-inline constexpr T default_eps = static_cast<T>(1e-15);
+inline constexpr T default_eps = std::numeric_limits<T>::epsilon() * static_cast<T>(16);
 
 template <typename T = double>
-inline constexpr T default_tol = static_cast<T>(1e-15);
+inline constexpr T default_tol = std::numeric_limits<T>::epsilon() * static_cast<T>(16);
 
 // Earth radius implied by 1 nm = 1 arcminute: (180 * 60) / pi nautical miles
 template <typename T = double>
@@ -56,6 +56,7 @@ inline constexpr T earth_radius_km_wgs84_polar = static_cast<T>(6356.752);
  */
 template <typename T>
 [[nodiscard]] inline T asin_safe(T x) noexcept {
+    static_assert(std::is_floating_point_v<T>, "avform::asin_safe requires a floating-point type");
     return std::asin(std::clamp(x, static_cast<T>(-1), static_cast<T>(1)));
 }
 
@@ -65,6 +66,7 @@ template <typename T>
  */
 template <typename T>
 [[nodiscard]] inline T acos_safe(T x) noexcept {
+    static_assert(std::is_floating_point_v<T>, "avform::acos_safe requires a floating-point type");
     return std::acos(std::clamp(x, static_cast<T>(-1), static_cast<T>(1)));
 }
 
@@ -76,9 +78,13 @@ template <typename T>
  */
 template <typename T>
 [[nodiscard]] inline T mod(T y, T x) noexcept {
+    static_assert(std::is_floating_point_v<T>, "avform::mod requires a floating-point type");
     T m = y - x * std::floor(y / x);
     if (m < static_cast<T>(0)) {
         m += x;
+    }
+    if (m >= x) {
+        m = static_cast<T>(0);
     }
     return m;
 }
@@ -169,6 +175,8 @@ template <typename T>
  */
 template <typename T = double>
 struct LatLon {
+    static_assert(std::is_floating_point_v<T>, "avform::LatLon requires a floating-point type");
+
     T lat{}; ///< Latitude in radians (North positive)
     T lon{}; ///< Longitude in radians (West positive per Formulary convention)
 

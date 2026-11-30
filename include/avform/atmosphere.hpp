@@ -292,7 +292,7 @@ tas_and_mach_from_cas(T cas_kt, T pa_ft, T iat_c, T k = static_cast<T>(1.0),
 
     const T dp_over_p_plus_1 = res.dp_inhg / res.p_inhg + static_cast<T>(1);
     T m = std::sqrt(static_cast<T>(5) *
-                    (std::pow(dp_over_p_plus_1, static_cast<T>(2.0 / 7.0)) - static_cast<T>(1)));
+                    (std::pow(dp_over_p_plus_1, static_cast<T>(2.0L / 7.0L)) - static_cast<T>(1)));
 
     // If M > 1 (supersonic flight), iterate Rayleigh's Supersonic Pitot equation:
     // M = 0.881285 * sqrt((DP/P + 1) * (1 - 1/(7*M^2))^(5/2))
@@ -330,7 +330,7 @@ template <typename T = double>
                                   static_cast<T>(3.5)) - static_cast<T>(1));
     return isa_constants::cs0_knots<T> *
            std::sqrt(static_cast<T>(5) *
-                     (std::pow(inner, static_cast<T>(2.0 / 7.0)) - static_cast<T>(1)));
+                     (std::pow(inner, static_cast<T>(2.0L / 7.0L)) - static_cast<T>(1)));
 }
 
 // ============================================================================
@@ -389,20 +389,36 @@ template <typename T = double>
 /**
  * @brief Dewpoint `Td` (Celsius) from temperature `t_c` (Celsius) and relative humidity fraction `f` (in (0, 1]).
  * Formula: Td = 237.3 / (1 / (ln(f)/17.27 + T/(T + 237.3)) - 1)
+ * Returns std::nullopt if `f <= 0` or the denominator becomes singular.
  */
 template <typename T = double>
-[[nodiscard]] inline T dewpoint_from_rh(T t_c, T f) noexcept {
+[[nodiscard]] inline std::optional<T> dewpoint_from_rh(T t_c, T f) noexcept {
+    static_assert(std::is_floating_point_v<T>, "avform::atmosphere::dewpoint_from_rh requires a floating-point type");
+    if (f <= static_cast<T>(0) || t_c <= static_cast<T>(-237.3)) {
+        return std::nullopt;
+    }
     const T term = std::log(f) / static_cast<T>(17.27) + t_c / (t_c + static_cast<T>(237.3));
+    if (std::abs(term) < constants::default_eps<T> || std::abs(static_cast<T>(1) - term) < constants::default_eps<T>) {
+        return std::nullopt;
+    }
     return static_cast<T>(237.3) / (static_cast<T>(1) / term - static_cast<T>(1));
 }
 
 /**
  * @brief Frostpoint `Tf` (Celsius) from temperature `t_c` (Celsius) and relative humidity fraction `f` (in (0, 1]).
  * Formula: Tf = 265.5 / (1 / (ln(f)/21.87 + T/(T + 265.5)) - 1)
+ * Returns std::nullopt if `f <= 0` or the denominator becomes singular.
  */
 template <typename T = double>
-[[nodiscard]] inline T frostpoint_from_rh(T t_c, T f) noexcept {
+[[nodiscard]] inline std::optional<T> frostpoint_from_rh(T t_c, T f) noexcept {
+    static_assert(std::is_floating_point_v<T>, "avform::atmosphere::frostpoint_from_rh requires a floating-point type");
+    if (f <= static_cast<T>(0) || t_c <= static_cast<T>(-265.5)) {
+        return std::nullopt;
+    }
     const T term = std::log(f) / static_cast<T>(21.87) + t_c / (t_c + static_cast<T>(265.5));
+    if (std::abs(term) < constants::default_eps<T> || std::abs(static_cast<T>(1) - term) < constants::default_eps<T>) {
+        return std::nullopt;
+    }
     return static_cast<T>(265.5) / (static_cast<T>(1) / term - static_cast<T>(1));
 }
 
@@ -421,18 +437,30 @@ struct PsychrometricResult {
 /**
  * @brief Computes relative humidity, vapor pressure, mixing ratio, and dewpoint from
  * dry-bulb temperature `t_c` (°C), wet-bulb temperature `tw_c` (°C), and pressure `p_mbar` (mbar).
+ * Returns std::nullopt if inputs produce non-physical non-positive mixing ratio or vapor pressure.
  */
 template <typename T = double>
-[[nodiscard]] inline PsychrometricResult<T> psychrometric_wet_bulb(T t_c, T tw_c, T p_mbar) noexcept {
+[[nodiscard]] inline std::optional<PsychrometricResult<T>>
+psychrometric_wet_bulb(T t_c, T tw_c, T p_mbar) noexcept {
+    static_assert(std::is_floating_point_v<T>, "avform::atmosphere::psychrometric_wet_bulb requires a floating-point type");
     PsychrometricResult<T> res{};
     res.ed = static_cast<T>(6.11) * std::exp(static_cast<T>(17.27) * t_c / (t_c + static_cast<T>(237.3)));
     res.ew = static_cast<T>(6.11) * std::exp(static_cast<T>(17.27) * tw_c / (tw_c + static_cast<T>(237.3)));
+    if (p_mbar <= res.ed || p_mbar <= res.ew) {
+        return std::nullopt;
+    }
     res.wd = static_cast<T>(0.62197) * res.ed / (p_mbar - res.ed);
     res.ww = static_cast<T>(0.62197) * res.ew / (p_mbar - res.ew);
     res.w = (static_cast<T>(2500.0) * res.ww - static_cast<T>(1.0046) * (t_c - tw_c)) /
             (static_cast<T>(2500.0) + static_cast<T>(1.81) * (t_c - tw_c));
+    if (res.w <= static_cast<T>(0)) {
+        return std::nullopt;
+    }
     res.f = res.w / res.wd;
     res.e = p_mbar * res.w / (static_cast<T>(0.62197) + res.w);
+    if (res.e <= static_cast<T>(0)) {
+        return std::nullopt;
+    }
     const T log10_e = std::log10(res.e);
     res.td = (static_cast<T>(237.3) * log10_e - static_cast<T>(186.527)) /
              (static_cast<T>(8.286) - log10_e);

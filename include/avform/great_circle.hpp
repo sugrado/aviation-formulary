@@ -61,7 +61,7 @@ template <typename T = double>
 template <typename T = double>
 [[nodiscard]] inline T initial_course_acos(const LatLon<T>& p1, const LatLon<T>& p2, T d,
                                            T eps = constants::default_eps<T>) noexcept {
-    if (std::cos(p1.lat) < eps) {
+    if (std::abs(std::cos(p1.lat)) < eps) {
         return (p1.lat > static_cast<T>(0)) ? constants::pi<T> : constants::two_pi<T>;
     }
     if (std::sin(d) < eps) {
@@ -81,7 +81,7 @@ template <typename T = double>
 template <typename T = double>
 [[nodiscard]] inline T initial_course(const LatLon<T>& p1, const LatLon<T>& p2,
                                       T eps = constants::default_eps<T>) noexcept {
-    if (std::cos(p1.lat) < eps) {
+    if (std::abs(std::cos(p1.lat)) < eps) {
         return (p1.lat > static_cast<T>(0)) ? constants::pi<T> : constants::two_pi<T>;
     }
     const T y = std::sin(p1.lon - p2.lon) * std::cos(p2.lat);
@@ -117,6 +117,21 @@ template <typename T = double>
     const T num = std::sin(p1.lat) * std::cos(p2.lat) * std::sin(lon - p2.lon) -
                   std::sin(p2.lat) * std::cos(p1.lat) * std::sin(lon - p1.lon);
     return std::atan(num / denom);
+}
+
+/**
+ * @brief Convenience overload taking meridian longitude in degrees (West positive)
+ * and returning latitude in degrees (North positive).
+ */
+template <typename T = double>
+[[nodiscard]] inline std::optional<T> latitude_at_longitude_deg(const LatLon<T>& p1, const LatLon<T>& p2,
+                                                                T lon_west_deg,
+                                                                T eps = constants::default_eps<T>) noexcept {
+    const auto lat = latitude_at_longitude(p1, p2, units::deg_to_rad(lon_west_deg), eps);
+    if (!lat) {
+        return std::nullopt;
+    }
+    return units::rad_to_deg(*lat);
 }
 
 // ============================================================================
@@ -198,19 +213,13 @@ template <typename T = double>
         res.point = p1;
         return res;
     }
-
-    const T arg12 = (std::sin(p2.lat) - std::sin(p1.lat) * std::cos(res.dst12)) /
-                    (std::sin(res.dst12) * std::cos(p1.lat));
-    const T arg21 = (std::sin(p1.lat) - std::sin(p2.lat) * std::cos(res.dst12)) /
-                    (std::sin(res.dst12) * std::cos(p2.lat));
-
-    if (std::sin(p2.lon - p1.lon) < static_cast<T>(0)) {
-        res.crs12 = acos_safe(arg12);
-        res.crs21 = constants::two_pi<T> - acos_safe(arg21);
-    } else {
-        res.crs12 = constants::two_pi<T> - acos_safe(arg12);
-        res.crs21 = acos_safe(arg21);
+    if (std::abs(res.dst12 - constants::pi<T>) < eps) {
+        res.status = IntersectionStatus::Ambiguous;
+        return res;
     }
+
+    res.crs12 = initial_course(p1, p2, eps);
+    res.crs21 = initial_course(p2, p1, eps);
 
     res.ang1 = normalize_lon(crs13 - res.crs12);
     res.ang2 = normalize_lon(res.crs21 - crs23);
@@ -234,6 +243,16 @@ template <typename T = double>
     res.point = point_from_radial_distance(p1, crs13, res.dst13);
     res.status = IntersectionStatus::Unique;
     return res;
+}
+
+/**
+ * @brief Convenience overload taking radial bearings in degrees.
+ */
+template <typename T = double>
+[[nodiscard]] inline RadialIntersectionResult<T> intersect_radials_deg(const LatLon<T>& p1, T crs13_deg,
+                                                                       const LatLon<T>& p2, T crs23_deg,
+                                                                       T eps = constants::default_eps<T>) noexcept {
+    return intersect_radials(p1, units::deg_to_rad(crs13_deg), p2, units::deg_to_rad(crs23_deg), eps);
 }
 
 // ============================================================================
@@ -288,6 +307,21 @@ template <typename T = double>
     return std::make_pair(lon3_1, lon3_2);
 }
 
+/**
+ * @brief Convenience overload taking parallel latitude in degrees (North positive)
+ * and returning the two crossing longitudes in degrees (West positive).
+ */
+template <typename T = double>
+[[nodiscard]] inline std::optional<std::pair<T, T>> crossing_parallels_deg(const LatLon<T>& p1, const LatLon<T>& p2,
+                                                                           T lat3_deg,
+                                                                           T eps = constants::default_eps<T>) noexcept {
+    const auto res = crossing_parallels(p1, p2, units::deg_to_rad(lat3_deg), eps);
+    if (!res) {
+        return std::nullopt;
+    }
+    return std::make_pair(units::rad_to_deg(res->first), units::rad_to_deg(res->second));
+}
+
 // ============================================================================
 // Intermediate points on a great circle (#Intermediate)
 // ============================================================================
@@ -331,6 +365,10 @@ struct TrackErrorResult {
     T dist_ad{}; ///< Great circle distance from A to D in radians
     T crs_ab{};  ///< Initial course from A to B in radians
     T crs_ad{};  ///< Initial course from A to D in radians
+
+    [[nodiscard]] constexpr T xtd_nm() const noexcept { return units::rad_to_nm(xtd); }
+    [[nodiscard]] constexpr T atd_nm() const noexcept { return units::rad_to_nm(atd); }
+    [[nodiscard]] constexpr T dist_ad_nm() const noexcept { return units::rad_to_nm(dist_ad); }
 };
 
 /**
@@ -350,7 +388,7 @@ template <typename T = double>
 [[nodiscard]] inline T cross_track_error(const LatLon<T>& pA, const LatLon<T>& pB, const LatLon<T>& pD,
                                          T eps = constants::default_eps<T>) noexcept {
     const T dist_ad = distance(pA, pD);
-    if (std::cos(pA.lat) < eps) {
+    if (std::abs(std::cos(pA.lat)) < eps) {
         const T angle_diff = (pA.lat > static_cast<T>(0)) ? (pD.lon - pB.lon) : (pB.lon - pD.lon);
         return asin_safe(std::sin(dist_ad) * std::sin(angle_diff));
     }
@@ -391,7 +429,12 @@ template <typename T = double>
     res.dist_ad = distance(pA, pD);
     res.crs_ab = initial_course(pA, pB, eps);
     res.crs_ad = initial_course(pA, pD, eps);
-    res.xtd = cross_track_error( pA, pB, pD, eps );
+    if (std::abs(std::cos(pA.lat)) < eps) {
+        const T angle_diff = (pA.lat > static_cast<T>(0)) ? (pD.lon - pB.lon) : (pB.lon - pD.lon);
+        res.xtd = asin_safe(std::sin(res.dist_ad) * std::sin(angle_diff));
+    } else {
+        res.xtd = cross_track_error(res.dist_ad, res.crs_ad, res.crs_ab);
+    }
     res.atd = along_track_distance(res.dist_ad, res.xtd);
     return res;
 }
@@ -439,6 +482,16 @@ points_at_distance_from_gc(const LatLon<T>& pA, const LatLon<T>& pB, const LatLo
     res.point1 = point_from_radial_distance(pA, crs_ab, res.dp1);
     res.point2 = point_from_radial_distance(pA, crs_ab, res.dp2);
     return res;
+}
+
+/**
+ * @brief Convenience overload taking distance `d_nm` in nautical miles.
+ */
+template <typename T = double>
+[[nodiscard]] inline std::optional<PointsAtDistanceResult<T>>
+points_at_distance_from_gc_nm(const LatLon<T>& pA, const LatLon<T>& pB, const LatLon<T>& pD, T d_nm,
+                              T eps = constants::default_eps<T>) noexcept {
+    return points_at_distance_from_gc(pA, pB, pD, units::nm_to_rad(d_nm), eps);
 }
 
 } // namespace avform::great_circle

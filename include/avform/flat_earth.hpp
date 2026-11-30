@@ -11,6 +11,7 @@ namespace avform::flat_earth {
  */
 template <typename T = double>
 struct Ellipsoid {
+    static_assert(std::is_floating_point_v<T>, "avform::flat_earth::Ellipsoid requires a floating-point type");
     T a{}; ///< Semi-major axis (equatorial radius) in km
     T f{}; ///< Flattening
 
@@ -63,6 +64,10 @@ struct FlatEarthPosition {
     T distance_east{};  ///< East offset
     T distance{};       ///< Total planar distance
     T bearing{};        ///< True bearing from origin to target in radians [0, 2*pi)
+
+    [[nodiscard]] constexpr T bearing_deg() const noexcept {
+        return units::rad_to_deg(bearing);
+    }
 };
 
 /**
@@ -108,7 +113,7 @@ template <typename T = double>
                                                                const Ellipsoid<T>& ell = Ellipsoid<T>::wgs84()) noexcept {
     const auto radii = radii_of_curvature(p0.lat, ell);
     const T dlat = p.lat - p0.lat;
-    const T dlon_east = p0.lon - p.lon; // Convert West-positive to East-positive delta
+    const T dlon_east = normalize_lon(p0.lon - p.lon); // Convert West-positive to East-positive delta (antimeridian-safe)
     return flat_earth_from_deltas(p0.lat, dlat, dlon_east, radii.r1, radii.r2);
 }
 
@@ -120,7 +125,7 @@ template <typename T = double>
 [[nodiscard]] inline FlatEarthPosition<T> flat_earth_spherical(const LatLon<T>& p0, const LatLon<T>& p,
                                                                T radius = static_cast<T>(1)) noexcept {
     const T dlat = p.lat - p0.lat;
-    const T dlon_east = p0.lon - p.lon; // Convert West-positive to East-positive delta
+    const T dlon_east = normalize_lon(p0.lon - p.lon); // Convert West-positive to East-positive delta (antimeridian-safe)
     return flat_earth_from_deltas(p0.lat, dlat, dlon_east, radius, radius);
 }
 
@@ -159,8 +164,8 @@ template <typename T = double>
     const T sin_v2 = sin_v * sin_v;
 
     const T s = std::hypot(a * cos_v, b * sin_v);
-    const T tan_u = std::tan(v) * (h_km * s + b2) / (h_km * s + a2);
-    const T u = std::atan(tan_u);
+    // Pole-safe equivalent of atan(tan(v) * (h*s + b^2) / (h*s + a^2))
+    const T u = std::atan2(sin_v * (h_km * s + b2), cos_v * (h_km * s + a2));
 
     const T r_sq = h_km * h_km + static_cast<T>(2) * h_km * s +
                    (a4 - (a4 - b4) * sin_v2) / (a2 - (a2 - b2) * sin_v2);

@@ -10,6 +10,7 @@ namespace avform::units {
  */
 template <typename T = double>
 struct DMS {
+    static_assert(std::is_floating_point_v<T>, "avform::units::DMS requires a floating-point type");
     int degrees{};
     int minutes{};
     T seconds{};
@@ -21,30 +22,46 @@ struct DMS {
 
 template <typename T = double>
 [[nodiscard]] constexpr T deg_to_rad(T angle_degrees) noexcept {
+    static_assert(std::is_floating_point_v<T>, "avform::units::deg_to_rad requires a floating-point type");
     return (constants::pi<T> / static_cast<T>(180)) * angle_degrees;
 }
 
 template <typename T = double>
 [[nodiscard]] constexpr T rad_to_deg(T angle_radians) noexcept {
+    static_assert(std::is_floating_point_v<T>, "avform::units::rad_to_deg requires a floating-point type");
     return (static_cast<T>(180) / constants::pi<T>) * angle_radians;
 }
 
 /**
  * @brief Converts degrees, minutes, and seconds to decimal degrees.
- * If `degrees` is negative, `minutes` and `seconds` are subtracted (or can be passed with same sign).
+ * The sign is determined by the first non-zero component (e.g., (-33, 57, 0) or (0, -30, 0)).
  */
 template <typename T = double>
 [[nodiscard]] constexpr T dms_to_deg(T degrees, T minutes, T seconds = static_cast<T>(0)) noexcept {
-    T sign = (degrees < static_cast<T>(0)) ? static_cast<T>(-1) : static_cast<T>(1);
-    T abs_deg = (degrees < static_cast<T>(0)) ? -degrees : degrees;
-    T abs_min = (minutes < static_cast<T>(0)) ? -minutes : minutes;
-    T abs_sec = (seconds < static_cast<T>(0)) ? -seconds : seconds;
+    static_assert(std::is_floating_point_v<T>, "avform::units::dms_to_deg requires a floating-point type");
+    const bool is_neg = (degrees < static_cast<T>(0)) ||
+                        (degrees == static_cast<T>(0) && minutes < static_cast<T>(0)) ||
+                        (degrees == static_cast<T>(0) && minutes == static_cast<T>(0) && seconds < static_cast<T>(0));
+    const T sign = is_neg ? static_cast<T>(-1) : static_cast<T>(1);
+    const T abs_deg = (degrees < static_cast<T>(0)) ? -degrees : degrees;
+    const T abs_min = (minutes < static_cast<T>(0)) ? -minutes : minutes;
+    const T abs_sec = (seconds < static_cast<T>(0)) ? -seconds : seconds;
     return sign * (abs_deg + (abs_min / static_cast<T>(60)) + (abs_sec / static_cast<T>(3600)));
+}
+
+template <typename T = double>
+[[nodiscard]] constexpr T dms_to_deg(const DMS<T>& dms) noexcept {
+    return dms_to_deg(static_cast<T>(dms.degrees), static_cast<T>(dms.minutes), dms.seconds);
 }
 
 template <typename T = double>
 [[nodiscard]] constexpr T dms_to_rad(T degrees, T minutes, T seconds = static_cast<T>(0)) noexcept {
     return deg_to_rad(dms_to_deg(degrees, minutes, seconds));
+}
+
+template <typename T = double>
+[[nodiscard]] constexpr T dms_to_rad(const DMS<T>& dms) noexcept {
+    return deg_to_rad(dms_to_deg(dms));
 }
 
 /**
@@ -53,9 +70,12 @@ template <typename T = double>
  *   degrees = int(angle_degrees)
  *   minutes = int(60 * (angle_degrees - degrees))
  *   seconds = 60 * (60 * (angle_degrees - degrees) - minutes)
+ * For negative angles, all non-zero components carry the negative sign so
+ * `dms_to_deg(deg_to_dms(x)) == x` holds even for `-1 < x < 0`.
  */
 template <typename T = double>
 [[nodiscard]] constexpr DMS<T> deg_to_dms(T angle_degrees) noexcept {
+    static_assert(std::is_floating_point_v<T>, "avform::units::deg_to_dms requires a floating-point type");
     int deg = static_cast<int>(angle_degrees);
     T rem_deg = angle_degrees - static_cast<T>(deg);
     int min = static_cast<int>(static_cast<T>(60) * rem_deg);
@@ -73,6 +93,7 @@ template <typename T = double>
  */
 template <typename T = double>
 [[nodiscard]] constexpr T nm_to_rad(T distance_nm) noexcept {
+    static_assert(std::is_floating_point_v<T>, "avform::units::nm_to_rad requires a floating-point type");
     return (constants::pi<T> / static_cast<T>(180 * 60)) * distance_nm;
 }
 
@@ -82,6 +103,7 @@ template <typename T = double>
  */
 template <typename T = double>
 [[nodiscard]] constexpr T rad_to_nm(T distance_radians) noexcept {
+    static_assert(std::is_floating_point_v<T>, "avform::units::rad_to_nm requires a floating-point type");
     return (static_cast<T>(180 * 60) / constants::pi<T>) * distance_radians;
 }
 
@@ -91,6 +113,7 @@ template <typename T = double>
  */
 template <typename T = double>
 [[nodiscard]] constexpr T rad_to_km(T distance_radians, T radius_km = constants::earth_radius_km_nm<T>) noexcept {
+    static_assert(std::is_floating_point_v<T>, "avform::units::rad_to_km requires a floating-point type");
     return radius_km * distance_radians;
 }
 
@@ -100,6 +123,7 @@ template <typename T = double>
  */
 template <typename T = double>
 [[nodiscard]] constexpr T km_to_rad(T distance_km, T radius_km = constants::earth_radius_km_nm<T>) noexcept {
+    static_assert(std::is_floating_point_v<T>, "avform::units::km_to_rad requires a floating-point type");
     return distance_km / radius_km;
 }
 

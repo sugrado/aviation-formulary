@@ -12,6 +12,7 @@ namespace avform::spherical_triangle {
  */
 template <typename T = double>
 struct SphericalTriangle {
+    static_assert(std::is_floating_point_v<T>, "avform::spherical_triangle::SphericalTriangle requires a floating-point type");
     T a{};
     T b{};
     T c{};
@@ -239,31 +240,38 @@ namespace right_triangle {
 
 /**
  * @brief Right spherical triangle with B = pi/2, Given legs {a, c}.
- * Formulas:
- *   cos(b) = cos(a) * cos(c)
- *   tan(A) = tan(a) / sin(c)
- *   tan(C) = tan(c) / sin(a)
+ * Valid for all a, c in (0, pi).
  */
 template <typename T = double>
 [[nodiscard]] inline SphericalTriangle<T> solve_from_a_c(T a, T c) noexcept {
     const T b = acos_safe(std::cos(a) * std::cos(c));
-    const T A = std::atan2(std::tan(a), std::sin(c));
-    const T C = std::atan2(std::tan(c), std::sin(a));
+    const T A = std::atan2(std::sin(a), std::cos(a) * std::sin(c));
+    const T C = std::atan2(std::sin(c), std::cos(c) * std::sin(a));
     return SphericalTriangle<T>{a, b, c, A, constants::half_pi<T>, C};
 }
 
 /**
  * @brief Right spherical triangle with B = pi/2, Given leg `a` and hypotenuse `b`.
- * Formulas:
- *   cos(c) = cos(b) / cos(a)
- *   sin(A) = sin(a) / sin(b)
- *   cos(C) = tan(a) / tan(b)
+ * Returns std::nullopt if no unique right spherical triangle exists (e.g., |cos(b)| > |cos(a)| or a == pi/2).
  */
 template <typename T = double>
-[[nodiscard]] inline SphericalTriangle<T> solve_from_a_b(T a, T b) noexcept {
-    const T c = acos_safe(std::cos(b) / std::cos(a));
-    const T A = asin_safe(std::sin(a) / std::sin(b));
-    const T C = acos_safe(std::tan(a) / std::tan(b));
+[[nodiscard]] inline std::optional<SphericalTriangle<T>>
+solve_from_a_b(T a, T b, T eps = constants::default_eps<T>) noexcept {
+    const T cos_a = std::cos(a);
+    const T sin_b = std::sin(b);
+    if (std::abs(cos_a) < eps || sin_b < eps) {
+        return std::nullopt;
+    }
+    const T cos_c = std::cos(b) / cos_a;
+    if (std::abs(cos_c) > static_cast<T>(1) + eps) {
+        return std::nullopt;
+    }
+    const T c = acos_safe(cos_c);
+    T A = asin_safe(std::sin(a) / sin_b);
+    if (a > constants::half_pi<T>) {
+        A = constants::pi<T> - A; // Rule of species: a and A are in the same quadrant
+    }
+    const T C = std::atan2(std::sin(c), std::cos(c) * std::sin(a));
     return SphericalTriangle<T>{a, b, c, A, constants::half_pi<T>, C};
 }
 
@@ -271,41 +279,136 @@ template <typename T = double>
  * @brief Right spherical triangle with B = pi/2, Given hypotenuse `b` and leg `c`.
  */
 template <typename T = double>
-[[nodiscard]] inline SphericalTriangle<T> solve_from_b_c(T b, T c) noexcept {
-    const T a = acos_safe(std::cos(b) / std::cos(c));
-    const T C = asin_safe(std::sin(c) / std::sin(b));
-    const T A = acos_safe(std::tan(c) / std::tan(b));
-    return SphericalTriangle<T>{a, b, c, A, constants::half_pi<T>, C};
+[[nodiscard]] inline std::optional<SphericalTriangle<T>>
+solve_from_b_c(T b, T c, T eps = constants::default_eps<T>) noexcept {
+    const auto tri = solve_from_a_b(c, b, eps);
+    if (!tri) {
+        return std::nullopt;
+    }
+    return SphericalTriangle<T>{tri->c, tri->b, tri->a, tri->C, constants::half_pi<T>, tri->A};
 }
 
 /**
  * @brief Right spherical triangle with B = pi/2, Given hypotenuse `b` and angle `A`.
- * Formulas:
- *   sin(a) = sin(A) * sin(b)
- *   tan(c) = tan(b) * cos(A)
- *   tan(C) = 1 / (cos(b) * tan(A))
+ * Valid for all b, A in (0, pi).
  */
 template <typename T = double>
 [[nodiscard]] inline SphericalTriangle<T> solve_from_b_A(T b, T A) noexcept {
-    const T a = asin_safe(std::sin(A) * std::sin(b));
-    const T c = std::atan(std::tan(b) * std::cos(A));
-    const T C = std::atan2(static_cast<T>(1), std::cos(b) * std::tan(A));
-    return SphericalTriangle<T>{a, b, (c < 0 ? c + constants::pi<T> : c), A, constants::half_pi<T>, C};
+    T a = asin_safe(std::sin(A) * std::sin(b));
+    if (A > constants::half_pi<T>) {
+        a = constants::pi<T> - a; // Rule of species: a and A are in the same quadrant
+    }
+    T c = std::atan2(std::sin(b) * std::cos(A), std::cos(b));
+    if (c < static_cast<T>(0)) {
+        c += constants::pi<T>;
+    }
+    const T C = std::atan2(std::sin(c), std::cos(c) * std::sin(a));
+    return SphericalTriangle<T>{a, b, c, A, constants::half_pi<T>, C};
+}
+
+/**
+ * @brief Right spherical triangle with B = pi/2, Given hypotenuse `b` and angle `C`.
+ */
+template <typename T = double>
+[[nodiscard]] inline SphericalTriangle<T> solve_from_b_C(T b, T C) noexcept {
+    const auto tri = solve_from_b_A(b, C);
+    return SphericalTriangle<T>{tri.c, tri.b, tri.a, tri.C, constants::half_pi<T>, tri.A};
+}
+
+/**
+ * @brief Right spherical triangle with B = pi/2, Given leg `a` and adjacent angle `C`.
+ * Valid for all a, C in (0, pi).
+ */
+template <typename T = double>
+[[nodiscard]] inline SphericalTriangle<T> solve_from_a_C(T a, T C) noexcept {
+    T c = std::atan2(std::sin(a) * std::sin(C), std::cos(C));
+    if (c < static_cast<T>(0)) {
+        c += constants::pi<T>;
+    }
+    const T b = acos_safe(std::cos(a) * std::cos(c));
+    const T A = acos_safe(std::sin(C) * std::cos(a));
+    return SphericalTriangle<T>{a, b, c, A, constants::half_pi<T>, C};
+}
+
+/**
+ * @brief Right spherical triangle with B = pi/2, Given leg `c` and adjacent angle `A`.
+ */
+template <typename T = double>
+[[nodiscard]] inline SphericalTriangle<T> solve_from_c_A(T c, T A) noexcept {
+    const auto tri = solve_from_a_C(c, A);
+    return SphericalTriangle<T>{tri.c, tri.b, tri.a, tri.C, constants::half_pi<T>, tri.A};
 }
 
 /**
  * @brief Right spherical triangle with B = pi/2, Given angles `A` and `C`.
- * Formulas:
- *   cos(a) = cos(A) / sin(C)
- *   cos(c) = cos(C) / sin(A)
- *   cos(b) = 1 / (tan(A) * tan(C))
+ * Returns std::nullopt if no right spherical triangle exists for the given angles.
  */
 template <typename T = double>
-[[nodiscard]] inline SphericalTriangle<T> solve_from_A_C(T A, T C) noexcept {
-    const T a = acos_safe(std::cos(A) / std::sin(C));
-    const T c = acos_safe(std::cos(C) / std::sin(A));
-    const T b = acos_safe(static_cast<T>(1) / (std::tan(A) * std::tan(C)));
+[[nodiscard]] inline std::optional<SphericalTriangle<T>>
+solve_from_A_C(T A, T C, T eps = constants::default_eps<T>) noexcept {
+    const T sin_A = std::sin(A);
+    const T sin_C = std::sin(C);
+    if (sin_A < eps || sin_C < eps) {
+        return std::nullopt;
+    }
+    const T cos_a = std::cos(A) / sin_C;
+    const T cos_c = std::cos(C) / sin_A;
+    if (std::abs(cos_a) > static_cast<T>(1) + eps || std::abs(cos_c) > static_cast<T>(1) + eps) {
+        return std::nullopt;
+    }
+    const T a = acos_safe(cos_a);
+    const T c = acos_safe(cos_c);
+    const T b = acos_safe(std::cos(a) * std::cos(c));
     return SphericalTriangle<T>{a, b, c, A, constants::half_pi<T>, C};
+}
+
+/**
+ * @brief Right spherical triangle with B = pi/2, Given leg `a` and opposite angle `A` (ambiguous case).
+ * Yields 0, 1, or 2 valid right spherical triangles.
+ */
+template <typename T = double>
+[[nodiscard]] inline AmbiguousTriangleSolutions<T>
+solve_from_a_A(T a, T A, T eps = constants::default_eps<T>) noexcept {
+    AmbiguousTriangleSolutions<T> res{};
+    // Rule of species: a and A must lie in the same quadrant
+    if ((a < constants::half_pi<T> && A > constants::half_pi<T>) ||
+        (a > constants::half_pi<T> && A < constants::half_pi<T>)) {
+        return res;
+    }
+    const T sin_A = std::sin(A);
+    if (sin_A < eps) {
+        return res;
+    }
+    const T sin_b = std::sin(a) / sin_A;
+    if (sin_b > static_cast<T>(1) + eps) {
+        return res;
+    }
+    if (std::abs(sin_b - static_cast<T>(1)) <= eps) {
+        res.triangles[res.count++] = solve_from_b_A(constants::half_pi<T>, A);
+    } else {
+        const T b1 = asin_safe(sin_b);
+        const T b2 = constants::pi<T> - b1;
+        res.triangles[res.count++] = solve_from_b_A(b1, A);
+        if (std::abs(b2 - b1) > eps) {
+            res.triangles[res.count++] = solve_from_b_A(b2, A);
+        }
+    }
+    return res;
+}
+
+/**
+ * @brief Right spherical triangle with B = pi/2, Given leg `c` and opposite angle `C` (ambiguous case).
+ * Yields 0, 1, or 2 valid right spherical triangles.
+ */
+template <typename T = double>
+[[nodiscard]] inline AmbiguousTriangleSolutions<T>
+solve_from_c_C(T c, T C, T eps = constants::default_eps<T>) noexcept {
+    auto res = solve_from_a_A(c, C, eps);
+    for (std::size_t i = 0; i < res.count; ++i) {
+        auto& t = res.triangles[i];
+        t = SphericalTriangle<T>{t.c, t.b, t.a, t.C, constants::half_pi<T>, t.A};
+    }
+    return res;
 }
 
 } // namespace right_triangle
